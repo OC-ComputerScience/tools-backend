@@ -2,8 +2,12 @@ import db from "../models/index.js";
 import logger from "../config/logger.js";
 
 const Major = db.major;
-const Op = db.Sequelize.Op;
+const Department = db.Department;
 const exports = {};
+
+const includeRelations = [
+  { model: Department },
+];
 
 // Create and Save a new Major
 exports.create = (req, res) => {
@@ -18,11 +22,16 @@ exports.create = (req, res) => {
   const major = {
     code: req.body.code,
     description: req.body.description,
+    type: req.body.type ? String(req.body.type).slice(0, 10) : null,
+    departmentId: req.body.departmentId || null,
   };
 
   logger.debug(`Creating major: ${major.code}`);
 
   Major.create(major)
+    .then((data) => {
+      return Major.findByPk(data.id, { include: includeRelations });
+    })
     .then((data) => {
       logger.info(`Major created successfully: ${data.id} - ${data.code}`);
       res.send(data);
@@ -40,6 +49,7 @@ exports.findAll = (req, res) => {
   logger.debug("Fetching all majors");
 
   Major.findAll({
+    include: includeRelations,
     order: [["code", "ASC"]],
   })
     .then((data) => {
@@ -59,7 +69,7 @@ exports.findOne = (req, res) => {
   const id = req.params.id;
   logger.debug(`Finding major with id: ${id}`);
 
-  Major.findByPk(id)
+  Major.findByPk(id, { include: includeRelations })
     .then((data) => {
       if (data) {
         logger.info(`Major found: ${id}`);
@@ -80,35 +90,34 @@ exports.findOne = (req, res) => {
 };
 
 // Update a Major by the id in the request
-exports.update = (req, res) => {
+exports.update = async (req, res) => {
   const id = req.params.id;
+  const payload = {
+    code: req.body.code,
+    description: req.body.description,
+    type: req.body.type ? String(req.body.type).slice(0, 10) : null,
+    departmentId: req.body.departmentId || null,
+  };
 
-  logger.debug(`Updating major ${id} with data: ${JSON.stringify(req.body)}`);
-
-  Major.update(req.body, {
-    where: { id: id },
-  })
-    .then((num) => {
-      if (num == 1) {
-        logger.info(`Major ${id} updated successfully`);
-        res.send({
-          message: "Major was updated successfully.",
-        });
-      } else {
-        logger.warn(
-          `Failed to update major ${id} - not found or empty body`
-        );
-        res.send({
-          message: `Cannot update Major with id=${id}. Maybe Major was not found or req.body is empty!`,
-        });
-      }
-    })
-    .catch((err) => {
-      logger.error(`Error updating major ${id}: ${err.message}`);
-      res.status(500).send({
-        message: "Error updating Major with id=" + id,
+  try {
+    logger.debug(`Updating major ${id} with data: ${JSON.stringify(payload)}`);
+    const major = await Major.findByPk(id);
+    if (!major) {
+      logger.warn(`Major not found with id: ${id}`);
+      return res.status(404).send({
+        message: `Cannot find Major with id=${id}.`,
       });
+    }
+    await major.update(payload);
+    const updated = await Major.findByPk(id, { include: includeRelations });
+    logger.info(`Major ${id} updated successfully`);
+    res.send(updated);
+  } catch (err) {
+    logger.error(`Error updating major ${id}: ${err.message}`);
+    res.status(500).send({
+      message: "Error updating Major with id=" + id,
     });
+  }
 };
 
 // Delete a Major with the specified id in the request

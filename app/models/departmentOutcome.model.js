@@ -21,7 +21,7 @@ const DepartmentOutcome = SequelizeInstance.define("departmentOutcome", {
   },
   description: {
     type: Sequelize.TEXT,
-    allowNull: true,
+    allowNull: false,
   },
   level: {
     type: Sequelize.ENUM("undergraduate", "graduate"),
@@ -30,7 +30,7 @@ const DepartmentOutcome = SequelizeInstance.define("departmentOutcome", {
   },
   effectiveDate: {
     type: Sequelize.DATEONLY,
-    allowNull: true,
+    allowNull: false,
   },
   endDate: {
     type: Sequelize.DATEONLY,

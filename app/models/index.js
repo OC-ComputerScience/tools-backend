@@ -23,6 +23,8 @@ import Department from "./department.model.js";
 import College from "./college.model.js";
 import DepartmentOutcome from "./departmentOutcome.model.js";
 import DepartmentOutcomeUniversityOutcome from "./departmentOutcomeUniversityOutcome.model.js";
+import MajorOutcome from "./majorOutcome.model.js";
+import MajorOutcomeUniversityOutcome from "./majorOutcomeUniversityOutcome.model.js";
 import Assignment from "./assignment.model.js";
 import AssignmentGrade from "./assignmentGrade.model.js";
 import AssessmentScore from "./assessmentScore.model.js";
@@ -57,6 +59,8 @@ db.Department = Department;
 db.College = College;
 db.DepartmentOutcome = DepartmentOutcome;
 db.DepartmentOutcomeUniversityOutcome = DepartmentOutcomeUniversityOutcome;
+db.MajorOutcome = MajorOutcome;
+db.MajorOutcomeUniversityOutcome = MajorOutcomeUniversityOutcome;
 db.Assignment = Assignment;
 db.AssignmentGrade = AssignmentGrade;
 db.AssessmentScore = AssessmentScore;
@@ -100,6 +104,10 @@ db.meetingTime.belongsTo(db.section, { as: "section", foreignKey: "sectionId" })
 // Section relationships with SectionLocation
 db.section.hasMany(db.SectionLocation, { as: "locations", foreignKey: "sectionId", onDelete: "CASCADE" });
 db.SectionLocation.belongsTo(db.section, { as: "section", foreignKey: "sectionId" });
+
+// Foreign key relationships for Major
+db.Department.hasMany(db.major, { foreignKey: "departmentId" });
+db.major.belongsTo(db.Department, { foreignKey: "departmentId" });
 
 // Foreign key relationships for SemesterPlan
 db.major.hasMany(
@@ -217,12 +225,28 @@ db.UniversityOutcome.belongsToMany(db.DepartmentOutcome, {
   otherKey: "departmentOutcomeId",
   onDelete: "CASCADE",
 });
+db.major.hasMany(db.MajorOutcome, { foreignKey: "majorId" });
+db.MajorOutcome.belongsTo(db.major, { foreignKey: "majorId" });
+db.MajorOutcome.belongsToMany(db.UniversityOutcome, {
+  through: { model: db.MajorOutcomeUniversityOutcome, unique: false },
+  as: "universityOutcomes",
+  foreignKey: "majorOutcomeId",
+  otherKey: "universityOutcomeId",
+  onDelete: "CASCADE",
+});
+db.UniversityOutcome.belongsToMany(db.MajorOutcome, {
+  through: { model: db.MajorOutcomeUniversityOutcome, unique: false },
+  as: "majorOutcomes",
+  foreignKey: "universityOutcomeId",
+  otherKey: "majorOutcomeId",
+  onDelete: "CASCADE",
+});
 db.Department.hasMany(db.Assignment, { foreignKey: 'departmentId' });
 db.Assignment.belongsTo(db.Department, { foreignKey: 'departmentId' });
 db.course.hasMany(db.Assignment, { foreignKey: 'courseId', as: 'assignments' });
 db.Assignment.belongsTo(db.course, { foreignKey: 'courseId', as: 'course' });
-db.DepartmentOutcome.hasMany(db.Assignment, { foreignKey: 'departmentOutcomeId' });
-db.Assignment.belongsTo(db.DepartmentOutcome, { foreignKey: 'departmentOutcomeId' });
+db.MajorOutcome.hasMany(db.Assignment, { foreignKey: "majorOutcomeId" });
+db.Assignment.belongsTo(db.MajorOutcome, { foreignKey: "majorOutcomeId" });
 db.UniversityOutcome.hasMany(db.Assignment, { foreignKey: 'universityOutcomeId' });
 db.Assignment.belongsTo(db.UniversityOutcome, { foreignKey: 'universityOutcomeId' });
 db.section.hasMany(db.AssignmentGrade, { foreignKey: 'sectionId', as: 'assignmentGrades' });

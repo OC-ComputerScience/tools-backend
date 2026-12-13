@@ -16,6 +16,14 @@ const Major = SequelizeInstance.define("major", {
     type: Sequelize.STRING,
     allowNull: false,
   },
+  type: {
+    type: Sequelize.STRING(10),
+    allowNull: true,
+  },
+  departmentId: {
+    type: Sequelize.INTEGER,
+    allowNull: true,
+  },
 });
 
 export default Major;
