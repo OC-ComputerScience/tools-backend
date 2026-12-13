@@ -5,7 +5,8 @@ const Assignment = db.Assignment;
 const Department = db.Department;
 const University = db.University;
 const Course = db.course;
-const DepartmentOutcome = db.DepartmentOutcome;
+const Major = db.major;
+const MajorOutcome = db.MajorOutcome;
 const UniversityOutcome = db.UniversityOutcome;
 
 const exports = {};
@@ -16,12 +17,19 @@ const includeRelations = [
     include: [{ model: University }],
   },
   { model: Course, as: "course" },
-  { model: DepartmentOutcome },
+  {
+    model: MajorOutcome,
+    include: [{ model: Major }],
+  },
   { model: UniversityOutcome },
 ];
 
 const assignmentFields = (body) => {
   const coreAssessment = Boolean(body.coreAssessment);
+  const majorOutcomeId = coreAssessment ? null : body.majorOutcomeId || null;
+  const universityOutcomeId = coreAssessment || !majorOutcomeId
+    ? body.universityOutcomeId || null
+    : null;
   return {
     departmentId: body.departmentId,
     courseId: body.courseId,
@@ -29,8 +37,8 @@ const assignmentFields = (body) => {
     totalPoints: body.totalPoints,
     description: String(body.description || "").trim(),
     coreAssessment,
-    departmentOutcomeId: coreAssessment ? null : body.departmentOutcomeId || null,
-    universityOutcomeId: coreAssessment ? body.universityOutcomeId || null : null,
+    majorOutcomeId,
+    universityOutcomeId,
   };
 };
 

@@ -30,6 +30,16 @@ const assessmentScoreForGrade = (gradePercentage, scale) => {
   return match ? Number(match.score) : null;
 };
 
+const assessmentScoreRowForAverage = (averageScore, scale) => {
+  let match = null;
+  for (const row of scale) {
+    const score = Number(row.score);
+    if (!Number.isFinite(score) || score > averageScore) continue;
+    if (!match || score > Number(match.score)) match = row;
+  }
+  return match;
+};
+
 const semesterIdsFromQuery = (value) =>
   String(value || "")
     .split(",")
@@ -232,16 +242,11 @@ exports.findForUniversitySemester = async (req, res) => {
       };
     });
 
-    const highestScore = results.reduce((highest, outcome) => {
-      if (outcome.averageScore == null) return highest;
-      return highest == null || outcome.averageScore > highest ? outcome.averageScore : highest;
-    }, null);
     for (const outcome of results) {
       outcome.scoreDescription = null;
-      if (outcome.averageScore == null || highestScore == null || highestScore <= 0) continue;
-      const ratio = outcome.averageScore / highestScore;
-      const gradeValue = percentageScale ? ratio * 100 : ratio;
-      outcome.scoreDescription = assessmentScoreRowForGrade(gradeValue, scale)?.description || null;
+      if (outcome.averageScore == null) continue;
+      outcome.scoreDescription =
+        assessmentScoreRowForAverage(Number(outcome.averageScore), scale)?.description || null;
     }
 
     logger.info(`Core assessment returned ${results.length} university outcomes for university ${universityId}`);

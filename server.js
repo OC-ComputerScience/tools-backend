@@ -649,6 +649,42 @@ if (process.env.NODE_ENV !== "test") {
       });
     })
     .then(() => {
+      const majorTableName = db.major.getTableName();
+      return db.sequelize.query(`
+        ALTER TABLE ${majorTableName}
+        ADD COLUMN departmentId INTEGER NULL
+      `).catch((err) => {
+        if (err.message && (
+          err.message.includes("Duplicate column name") ||
+          err.message.includes("Duplicate column") ||
+          err.message.includes("already exists")
+        )) {
+          logger.info("departmentId column already exists on majors, skipping...");
+          return Promise.resolve();
+        }
+        logger.warn("Could not add departmentId column to majors:", err.message);
+        return Promise.resolve();
+      });
+    })
+    .then(() => {
+      const majorTableName = db.major.getTableName();
+      return db.sequelize.query(`
+        ALTER TABLE ${majorTableName}
+        ADD COLUMN type VARCHAR(10) NULL
+      `).catch((err) => {
+        if (err.message && (
+          err.message.includes("Duplicate column name") ||
+          err.message.includes("Duplicate column") ||
+          err.message.includes("already exists")
+        )) {
+          logger.info("type column already exists on majors, skipping...");
+          return Promise.resolve();
+        }
+        logger.warn("Could not add type column to majors:", err.message);
+        return Promise.resolve();
+      });
+    })
+    .then(() => {
       const universityTableName = db.University.getTableName();
       return db.sequelize.query(`
         ALTER TABLE ${universityTableName}
@@ -699,6 +735,62 @@ if (process.env.NODE_ENV !== "test") {
           return Promise.resolve();
         }
         logger.warn("Could not add universityOutcomeId column to assignments:", err.message);
+        return Promise.resolve();
+      });
+    })
+    .then(() => {
+      const assignmentTableName = db.Assignment.getTableName();
+      return db.sequelize.query(`
+        ALTER TABLE ${assignmentTableName}
+        ADD COLUMN majorOutcomeId INTEGER NULL
+      `).catch((err) => {
+        if (err.message && (
+          err.message.includes("Duplicate column name") ||
+          err.message.includes("Duplicate column") ||
+          err.message.includes("already exists")
+        )) {
+          logger.info("majorOutcomeId column already exists on assignments, skipping...");
+          return Promise.resolve();
+        }
+        logger.warn("Could not add majorOutcomeId column to assignments:", err.message);
+        return Promise.resolve();
+      });
+    })
+    .then(async () => {
+      const assignmentTableName = db.Assignment.getTableName();
+      try {
+        const [fkRows] = await db.sequelize.query(`
+          SELECT CONSTRAINT_NAME AS constraintName
+          FROM information_schema.KEY_COLUMN_USAGE
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = '${assignmentTableName}'
+            AND COLUMN_NAME = 'departmentOutcomeId'
+            AND REFERENCED_TABLE_NAME IS NOT NULL
+        `);
+        for (const row of fkRows || []) {
+          const constraintName = row.constraintName || row.CONSTRAINT_NAME;
+          if (!constraintName) continue;
+          await db.sequelize.query(
+            `ALTER TABLE ${assignmentTableName} DROP FOREIGN KEY \`${constraintName}\``
+          );
+        }
+      } catch (err) {
+        logger.warn("Could not drop assignments departmentOutcomeId foreign key:", err.message);
+      }
+      return db.sequelize.query(`
+        ALTER TABLE ${assignmentTableName}
+        DROP COLUMN departmentOutcomeId
+      `).catch((err) => {
+        if (err.message && (
+          err.message.includes("check that column/key exists") ||
+          err.message.includes("Can't DROP") ||
+          err.message.includes("does not exist") ||
+          err.message.includes("Unknown column")
+        )) {
+          logger.info("departmentOutcomeId column is not on assignments, skipping...");
+          return Promise.resolve();
+        }
+        logger.warn("Could not drop departmentOutcomeId column from assignments:", err.message);
         return Promise.resolve();
       });
     })

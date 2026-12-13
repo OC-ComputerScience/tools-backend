@@ -27,7 +27,7 @@ const Assignment = SequelizeInstance.define("assignment", {
     type: Sequelize.TEXT,
     allowNull: false,
   },
-  departmentOutcomeId: {
+  majorOutcomeId: {
     type: Sequelize.INTEGER,
     allowNull: true,
   },

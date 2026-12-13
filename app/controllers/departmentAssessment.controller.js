@@ -1,7 +1,8 @@
 import db from "../models/index.js";
 import logger from "../config/logger.js";
 
-const DepartmentOutcome = db.DepartmentOutcome;
+const Major = db.major;
+const MajorOutcome = db.MajorOutcome;
 const Semester = db.Semester;
 const Assignment = db.Assignment;
 const Course = db.course;
@@ -29,11 +30,26 @@ const assessmentScoreForGrade = (gradePercentage, scale) => {
   return match ? Number(match.score) : null;
 };
 
+const assessmentScoreRowForAverage = (averageScore, scale) => {
+  let match = null;
+  for (const row of scale) {
+    const score = Number(row.score);
+    if (!Number.isFinite(score) || score > averageScore) continue;
+    if (!match || score > Number(match.score)) match = row;
+  }
+  return match;
+};
+
 const semesterIdsFromQuery = (value) =>
   String(value || "")
     .split(",")
     .map((id) => Number(id))
     .filter((id) => Number.isFinite(id));
+
+const degreeLabel = (major) => {
+  if (!major) return "";
+  return `${major.description || ""}${major.type ? ` (${major.type})` : ""}`.trim();
+};
 
 exports.findForDepartmentSemester = async (req, res) => {
   const departmentId = req.query.departmentId;
@@ -45,10 +61,19 @@ exports.findForDepartmentSemester = async (req, res) => {
   try {
     logger.debug(`Department assessment for department ${departmentId}, semesters ${semesterIds.join(",")}`);
 
-    const outcomes = await DepartmentOutcome.findAll({
+    const majors = await Major.findAll({
       where: { departmentId },
-      order: [["number", "ASC"], ["name", "ASC"]],
+      attributes: ["id", "description", "type"],
+      order: [["description", "ASC"], ["type", "ASC"]],
     });
+    const majorIds = majors.map((major) => major.id);
+    const outcomes = majorIds.length
+      ? await MajorOutcome.findAll({
+          where: { majorId: { [Op.in]: majorIds } },
+          include: [{ model: Major, attributes: ["id", "description", "type"] }],
+          order: [["number", "ASC"], ["name", "ASC"]],
+        })
+      : [];
     const outcomeIds = outcomes.map((outcome) => outcome.id);
     if (!outcomeIds.length) {
       return res.json([]);
@@ -56,7 +81,7 @@ exports.findForDepartmentSemester = async (req, res) => {
 
     const assignments = await Assignment.findAll({
       where: {
-        departmentOutcomeId: { [Op.in]: outcomeIds },
+        majorOutcomeId: { [Op.in]: outcomeIds },
         coreAssessment: false,
       },
       include: [{ model: Course, as: "course", attributes: ["id", "number"] }],
@@ -128,7 +153,7 @@ exports.findForDepartmentSemester = async (req, res) => {
 
     for (const grade of grades) {
       const assignment = assignmentById.get(grade.assignmentId);
-      if (!assignment?.departmentOutcomeId) continue;
+      if (!assignment?.majorOutcomeId) continue;
       const assignmentCourse = normalizeKey(assignment.course?.number);
       if (!assignmentCourse || sectionCourseById.get(grade.sectionId) !== assignmentCourse) continue;
 
@@ -140,7 +165,7 @@ exports.findForDepartmentSemester = async (req, res) => {
       const gradeValue = percentageScale ? ratio * 100 : ratio;
       const assessmentScore = assessmentScoreForGrade(gradeValue, scale);
       if (assessmentScore == null) continue;
-      const bucket = scoresByOutcome.get(Number(assignment.departmentOutcomeId));
+      const bucket = scoresByOutcome.get(Number(assignment.majorOutcomeId));
       if (!bucket) continue;
       bucket.push(assessmentScore);
       const scoreKey = `${assignment.id}|${grade.sectionId}`;
@@ -148,11 +173,11 @@ exports.findForDepartmentSemester = async (req, res) => {
       scoresByAssignmentSection.get(scoreKey).push(assessmentScore);
     }
 
-    const results = outcomes.map((outcome) => {
+    const outcomeResults = outcomes.map((outcome) => {
       const scores = scoresByOutcome.get(Number(outcome.id)) || [];
       const outcomeAssignments = [];
       for (const assignment of assignments) {
-        if (Number(assignment.departmentOutcomeId) !== Number(outcome.id)) continue;
+        if (Number(assignment.majorOutcomeId) !== Number(outcome.id)) continue;
         const assignmentCourse = normalizeKey(assignment.course?.number);
         const sectionsForAssignment = assignmentCourse
           ? matchingSections.filter((section) => sectionCourseById.get(section.id) === assignmentCourse)
@@ -195,6 +220,7 @@ exports.findForDepartmentSemester = async (req, res) => {
       });
       return {
         id: outcome.id,
+        majorId: Number(outcome.majorId),
         number: outcome.number,
         name: outcome.name,
         averageScore: average(scores),
@@ -205,19 +231,50 @@ exports.findForDepartmentSemester = async (req, res) => {
       };
     });
 
-    const highestScore = results.reduce((highest, outcome) => {
-      if (outcome.averageScore == null) return highest;
-      return highest == null || outcome.averageScore > highest ? outcome.averageScore : highest;
-    }, null);
-    for (const outcome of results) {
-      outcome.scoreDescription = null;
-      if (outcome.averageScore == null || highestScore == null || highestScore <= 0) continue;
-      const ratio = outcome.averageScore / highestScore;
-      const gradeValue = percentageScale ? ratio * 100 : ratio;
-      outcome.scoreDescription = assessmentScoreRowForGrade(gradeValue, scale)?.description || null;
+    const applyScoreDescription = (row) => {
+      row.scoreDescription = null;
+      if (row.averageScore == null) return;
+      row.scoreDescription =
+        assessmentScoreRowForAverage(Number(row.averageScore), scale)?.description || null;
+    };
+
+    for (const outcome of outcomeResults) {
+      applyScoreDescription(outcome);
     }
 
-    logger.info(`Department assessment returned ${results.length} outcomes for department ${departmentId}`);
+    const outcomesByMajorId = new Map();
+    for (const outcome of outcomeResults) {
+      const majorId = Number(outcome.majorId);
+      if (!outcomesByMajorId.has(majorId)) outcomesByMajorId.set(majorId, []);
+      outcomesByMajorId.get(majorId).push(outcome);
+    }
+
+    const results = majors
+      .map((major) => {
+        const majorOutcomes = outcomesByMajorId.get(Number(major.id)) || [];
+        if (!majorOutcomes.length) return null;
+        const majorScores = majorOutcomes.flatMap(
+          (outcome) => scoresByOutcome.get(Number(outcome.id)) || []
+        );
+        const degree = {
+          id: major.id,
+          description: major.description,
+          type: major.type,
+          name: degreeLabel(major),
+          averageScore: average(majorScores),
+          gradeCount: majorScores.length,
+          scoreColumns,
+          ...distributionFields(majorScores),
+          outcomes: majorOutcomes,
+        };
+        applyScoreDescription(degree);
+        return degree;
+      })
+      .filter(Boolean);
+
+    logger.info(
+      `Department assessment returned ${results.length} degrees (${outcomeResults.length} outcomes) for department ${departmentId}`
+    );
     res.json(results);
   } catch (error) {
     logger.error(`Error calculating department assessment: ${error.message}`);
