@@ -160,11 +160,18 @@ exports.findForUniversitySemester = async (req, res) => {
     // Assignments mapped to those degree outcomes (non-core)
     const assignments = linkedMajorOutcomeIds.length
       ? await Assignment.findAll({
-          where: {
-            majorOutcomeId: { [Op.in]: linkedMajorOutcomeIds },
-            coreAssessment: false,
-          },
-          include: [{ model: Course, as: "course", attributes: ["id", "number"] }],
+          where: { coreAssessment: false },
+          include: [
+            { model: Course, as: "course", attributes: ["id", "number"] },
+            {
+              model: MajorOutcome,
+              as: "majorOutcomes",
+              attributes: ["id"],
+              where: { id: { [Op.in]: linkedMajorOutcomeIds } },
+              required: true,
+              through: { attributes: [] },
+            },
+          ],
         })
       : [];
     const courseNumbers = new Set(
@@ -200,9 +207,13 @@ exports.findForUniversitySemester = async (req, res) => {
     const assignmentById = new Map(assignments.map((assignment) => [assignment.id, assignment]));
     const scoresByMajorOutcome = new Map(linkedMajorOutcomeIds.map((id) => [Number(id), []]));
 
+    const assignmentOutcomeIds = (assignment) =>
+      (assignment.majorOutcomes || []).map((outcome) => Number(outcome.id)).filter(Number.isFinite);
+
     for (const grade of grades) {
       const assignment = assignmentById.get(grade.assignmentId);
-      if (!assignment?.majorOutcomeId) continue;
+      const linkedOutcomeIds = assignment ? assignmentOutcomeIds(assignment) : [];
+      if (!linkedOutcomeIds.length) continue;
       const assignmentCourse = normalizeKey(assignment.course?.number);
       if (!assignmentCourse || sectionCourseById.get(grade.sectionId) !== assignmentCourse) continue;
 
@@ -214,9 +225,11 @@ exports.findForUniversitySemester = async (req, res) => {
       const gradeValue = percentageScale ? ratio * 100 : ratio;
       const assessmentScore = assessmentScoreForGrade(gradeValue, scale);
       if (assessmentScore == null) continue;
-      const bucket = scoresByMajorOutcome.get(Number(assignment.majorOutcomeId));
-      if (!bucket) continue;
-      bucket.push(assessmentScore);
+      for (const majorOutcomeId of linkedOutcomeIds) {
+        const bucket = scoresByMajorOutcome.get(Number(majorOutcomeId));
+        if (!bucket) continue;
+        bucket.push(assessmentScore);
+      }
     }
 
     const results = [...universityOutcomes.values()].map((universityOutcome) => {

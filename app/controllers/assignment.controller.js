@@ -19,33 +19,56 @@ const includeRelations = [
   { model: Course, as: "course" },
   {
     model: MajorOutcome,
+    as: "majorOutcomes",
     include: [{ model: Major }],
+    through: { attributes: [] },
   },
   { model: UniversityOutcome },
 ];
 
+const normalizeMajorOutcomeIds = (body) => {
+  if (Array.isArray(body.majorOutcomeIds)) {
+    return [...new Set(body.majorOutcomeIds.map(Number).filter((id) => Number.isFinite(id)))];
+  }
+  if (body.majorOutcomeId != null && body.majorOutcomeId !== "") {
+    const id = Number(body.majorOutcomeId);
+    return Number.isFinite(id) ? [id] : [];
+  }
+  return [];
+};
+
 const assignmentFields = (body) => {
   const coreAssessment = Boolean(body.coreAssessment);
-  const majorOutcomeId = coreAssessment ? null : body.majorOutcomeId || null;
-  const universityOutcomeId = coreAssessment || !majorOutcomeId
-    ? body.universityOutcomeId || null
-    : null;
+  const majorOutcomeIds = coreAssessment ? [] : normalizeMajorOutcomeIds(body);
+  const universityOutcomeId =
+    coreAssessment || majorOutcomeIds.length === 0
+      ? body.universityOutcomeId || null
+      : null;
   return {
-    departmentId: body.departmentId,
-    courseId: body.courseId,
-    name: body.name,
-    totalPoints: body.totalPoints,
-    description: String(body.description || "").trim(),
-    coreAssessment,
-    majorOutcomeId,
-    universityOutcomeId,
+    fields: {
+      departmentId: body.departmentId,
+      courseId: body.courseId,
+      name: body.name,
+      totalPoints: body.totalPoints,
+      description: String(body.description || "").trim(),
+      coreAssessment,
+      majorOutcomeId: null,
+      universityOutcomeId,
+    },
+    majorOutcomeIds,
   };
+};
+
+const syncMajorOutcomes = async (assignment, majorOutcomeIds) => {
+  await assignment.setMajorOutcomes(majorOutcomeIds);
 };
 
 exports.create = async (req, res) => {
   try {
     logger.debug(`Creating assignment with data: ${JSON.stringify(req.body)}`);
-    const assignment = await Assignment.create(assignmentFields(req.body));
+    const { fields, majorOutcomeIds } = assignmentFields(req.body);
+    const assignment = await Assignment.create(fields);
+    await syncMajorOutcomes(assignment, majorOutcomeIds);
     const created = await Assignment.findByPk(assignment.id, {
       include: includeRelations,
     });
@@ -117,7 +140,9 @@ exports.update = async (req, res) => {
       logger.warn(`Assignment not found with id: ${id}`);
       return res.status(404).json({ message: "Assignment not found" });
     }
-    await assignment.update(assignmentFields(req.body));
+    const { fields, majorOutcomeIds } = assignmentFields(req.body);
+    await assignment.update(fields);
+    await syncMajorOutcomes(assignment, majorOutcomeIds);
     const updated = await Assignment.findByPk(id, {
       include: includeRelations,
     });

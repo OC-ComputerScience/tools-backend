@@ -794,6 +794,42 @@ if (process.env.NODE_ENV !== "test") {
         return Promise.resolve();
       });
     })
+    .then(async () => {
+      // Migrate legacy assignments.majorOutcomeId into assignment_major_outcomes
+      try {
+        const [rows] = await db.sequelize.query(`
+          SELECT id, majorOutcomeId
+          FROM assignments
+          WHERE majorOutcomeId IS NOT NULL
+        `);
+        let migrated = 0;
+        for (const row of rows || []) {
+          const assignmentId = row.id ?? row.ID;
+          const majorOutcomeId = row.majorOutcomeId ?? row.majoroutcomeid;
+          if (!assignmentId || !majorOutcomeId) continue;
+          const [existing] = await db.sequelize.query(`
+            SELECT id FROM assignment_major_outcomes
+            WHERE assignmentId = :assignmentId AND majorOutcomeId = :majorOutcomeId
+            LIMIT 1
+          `, {
+            replacements: { assignmentId, majorOutcomeId },
+          });
+          if (existing?.length) continue;
+          await db.sequelize.query(`
+            INSERT INTO assignment_major_outcomes (assignmentId, majorOutcomeId, createdAt, updatedAt)
+            VALUES (:assignmentId, :majorOutcomeId, NOW(), NOW())
+          `, {
+            replacements: { assignmentId, majorOutcomeId },
+          });
+          migrated += 1;
+        }
+        if (migrated) {
+          logger.info(`Migrated ${migrated} assignment majorOutcomeId values to assignment_major_outcomes`);
+        }
+      } catch (err) {
+        logger.warn("Could not migrate assignment majorOutcomeId links:", err.message);
+      }
+    })
     .then(() => {
       const departmentTableName = db.Department.getTableName();
       return db.sequelize.query(`
