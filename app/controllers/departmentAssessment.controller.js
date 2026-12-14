@@ -80,11 +80,18 @@ exports.findForDepartmentSemester = async (req, res) => {
     }
 
     const assignments = await Assignment.findAll({
-      where: {
-        majorOutcomeId: { [Op.in]: outcomeIds },
-        coreAssessment: false,
-      },
-      include: [{ model: Course, as: "course", attributes: ["id", "number"] }],
+      where: { coreAssessment: false },
+      include: [
+        { model: Course, as: "course", attributes: ["id", "number"] },
+        {
+          model: MajorOutcome,
+          as: "majorOutcomes",
+          attributes: ["id"],
+          where: { id: { [Op.in]: outcomeIds } },
+          required: true,
+          through: { attributes: [] },
+        },
+      ],
     });
 
     const courseNumbers = new Set(
@@ -151,9 +158,13 @@ exports.findForDepartmentSemester = async (req, res) => {
         ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 100) / 100
         : null;
 
+    const assignmentOutcomeIds = (assignment) =>
+      (assignment.majorOutcomes || []).map((outcome) => Number(outcome.id)).filter(Number.isFinite);
+
     for (const grade of grades) {
       const assignment = assignmentById.get(grade.assignmentId);
-      if (!assignment?.majorOutcomeId) continue;
+      const linkedOutcomeIds = assignment ? assignmentOutcomeIds(assignment) : [];
+      if (!linkedOutcomeIds.length) continue;
       const assignmentCourse = normalizeKey(assignment.course?.number);
       if (!assignmentCourse || sectionCourseById.get(grade.sectionId) !== assignmentCourse) continue;
 
@@ -165,9 +176,11 @@ exports.findForDepartmentSemester = async (req, res) => {
       const gradeValue = percentageScale ? ratio * 100 : ratio;
       const assessmentScore = assessmentScoreForGrade(gradeValue, scale);
       if (assessmentScore == null) continue;
-      const bucket = scoresByOutcome.get(Number(assignment.majorOutcomeId));
-      if (!bucket) continue;
-      bucket.push(assessmentScore);
+      for (const majorOutcomeId of linkedOutcomeIds) {
+        const bucket = scoresByOutcome.get(Number(majorOutcomeId));
+        if (!bucket) continue;
+        bucket.push(assessmentScore);
+      }
       const scoreKey = `${assignment.id}|${grade.sectionId}`;
       if (!scoresByAssignmentSection.has(scoreKey)) scoresByAssignmentSection.set(scoreKey, []);
       scoresByAssignmentSection.get(scoreKey).push(assessmentScore);
@@ -177,7 +190,8 @@ exports.findForDepartmentSemester = async (req, res) => {
       const scores = scoresByOutcome.get(Number(outcome.id)) || [];
       const outcomeAssignments = [];
       for (const assignment of assignments) {
-        if (Number(assignment.majorOutcomeId) !== Number(outcome.id)) continue;
+        const linkedIds = assignmentOutcomeIds(assignment);
+        if (!linkedIds.includes(Number(outcome.id))) continue;
         const assignmentCourse = normalizeKey(assignment.course?.number);
         const sectionsForAssignment = assignmentCourse
           ? matchingSections.filter((section) => sectionCourseById.get(section.id) === assignmentCourse)

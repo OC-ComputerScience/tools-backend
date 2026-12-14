@@ -26,6 +26,7 @@ import DepartmentOutcomeUniversityOutcome from "./departmentOutcomeUniversityOut
 import MajorOutcome from "./majorOutcome.model.js";
 import MajorOutcomeUniversityOutcome from "./majorOutcomeUniversityOutcome.model.js";
 import Assignment from "./assignment.model.js";
+import AssignmentMajorOutcome from "./assignmentMajorOutcome.model.js";
 import AssignmentGrade from "./assignmentGrade.model.js";
 import AssessmentScore from "./assessmentScore.model.js";
 import UniversityTranscript from "./universityTranscript.model.js";
@@ -62,6 +63,7 @@ db.DepartmentOutcomeUniversityOutcome = DepartmentOutcomeUniversityOutcome;
 db.MajorOutcome = MajorOutcome;
 db.MajorOutcomeUniversityOutcome = MajorOutcomeUniversityOutcome;
 db.Assignment = Assignment;
+db.AssignmentMajorOutcome = AssignmentMajorOutcome;
 db.AssignmentGrade = AssignmentGrade;
 db.AssessmentScore = AssessmentScore;
 db.UniversityTranscript = UniversityTranscript;
@@ -245,8 +247,20 @@ db.Department.hasMany(db.Assignment, { foreignKey: 'departmentId' });
 db.Assignment.belongsTo(db.Department, { foreignKey: 'departmentId' });
 db.course.hasMany(db.Assignment, { foreignKey: 'courseId', as: 'assignments' });
 db.Assignment.belongsTo(db.course, { foreignKey: 'courseId', as: 'course' });
-db.MajorOutcome.hasMany(db.Assignment, { foreignKey: "majorOutcomeId" });
-db.Assignment.belongsTo(db.MajorOutcome, { foreignKey: "majorOutcomeId" });
+db.Assignment.belongsToMany(db.MajorOutcome, {
+  through: { model: db.AssignmentMajorOutcome, unique: false },
+  as: "majorOutcomes",
+  foreignKey: "assignmentId",
+  otherKey: "majorOutcomeId",
+  onDelete: "CASCADE",
+});
+db.MajorOutcome.belongsToMany(db.Assignment, {
+  through: { model: db.AssignmentMajorOutcome, unique: false },
+  as: "assignments",
+  foreignKey: "majorOutcomeId",
+  otherKey: "assignmentId",
+  onDelete: "CASCADE",
+});
 db.UniversityOutcome.hasMany(db.Assignment, { foreignKey: 'universityOutcomeId' });
 db.Assignment.belongsTo(db.UniversityOutcome, { foreignKey: 'universityOutcomeId' });
 db.section.hasMany(db.AssignmentGrade, { foreignKey: 'sectionId', as: 'assignmentGrades' });
