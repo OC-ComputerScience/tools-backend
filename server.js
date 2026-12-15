@@ -866,6 +866,42 @@ if (process.env.NODE_ENV !== "test") {
         return Promise.resolve();
       });
     })
+    .then(async () => {
+      // Migrate legacy departments.chairUserId into department_chairs
+      try {
+        const [rows] = await db.sequelize.query(`
+          SELECT id, chairUserId
+          FROM departments
+          WHERE chairUserId IS NOT NULL
+        `);
+        let migrated = 0;
+        for (const row of rows || []) {
+          const departmentId = row.id ?? row.ID;
+          const userId = row.chairUserId ?? row.chairuserid;
+          if (!departmentId || !userId) continue;
+          const [existing] = await db.sequelize.query(`
+            SELECT id FROM department_chairs
+            WHERE departmentId = :departmentId AND userId = :userId
+            LIMIT 1
+          `, {
+            replacements: { departmentId, userId },
+          });
+          if (existing?.length) continue;
+          await db.sequelize.query(`
+            INSERT INTO department_chairs (departmentId, userId, createdAt, updatedAt)
+            VALUES (:departmentId, :userId, NOW(), NOW())
+          `, {
+            replacements: { departmentId, userId },
+          });
+          migrated += 1;
+        }
+        if (migrated) {
+          logger.info(`Migrated ${migrated} department chairUserId values to department_chairs`);
+        }
+      } catch (err) {
+        logger.warn("Could not migrate department chairUserId links:", err.message);
+      }
+    })
     .then(() => {
       app.listen(PORT, () => {
         logger.info(`Server is running on port ${PORT}`);
