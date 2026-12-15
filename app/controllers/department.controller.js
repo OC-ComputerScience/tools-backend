@@ -11,7 +11,12 @@ const exports = {};
 const includeRelations = [
   { model: University },
   { model: College },
-  { model: User, as: "chair", attributes: ["id", "fName", "lName", "email"] },
+  {
+    model: User,
+    as: "chairs",
+    attributes: ["id", "fName", "lName", "email"],
+    through: { attributes: [] },
+  },
 ];
 
 const assessmentWeightFrom = (value) => {
@@ -23,14 +28,48 @@ const assessmentWeightFrom = (value) => {
   return weight;
 };
 
+const normalizeChairUserIds = (body) => {
+  if (Array.isArray(body.chairUserIds)) {
+    return [...new Set(body.chairUserIds.map(Number).filter((id) => Number.isFinite(id)))];
+  }
+  if (body.chairUserId != null && body.chairUserId !== "") {
+    const id = Number(body.chairUserId);
+    return Number.isFinite(id) ? [id] : [];
+  }
+  return [];
+};
+
+const departmentFields = (body) => {
+  const assessmentWeight = assessmentWeightFrom(body.assessmentWeight);
+  if (assessmentWeight?.error) {
+    return { error: assessmentWeight.error };
+  }
+  return {
+    fields: {
+      universityId: body.universityId,
+      collegeId: body.collegeId || null,
+      code: body.code,
+      name: body.name,
+      assessmentWeight,
+      chairUserId: null,
+    },
+    chairUserIds: normalizeChairUserIds(body),
+  };
+};
+
+const syncChairs = async (department, chairUserIds) => {
+  await department.setChairs(chairUserIds);
+};
+
 exports.create = async (req, res) => {
   try {
-    const assessmentWeight = assessmentWeightFrom(req.body.assessmentWeight);
-    if (assessmentWeight?.error) {
-      return res.status(400).json({ message: assessmentWeight.error });
+    const parsed = departmentFields(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ message: parsed.error });
     }
     logger.debug(`Creating department with data: ${JSON.stringify(req.body)}`);
-    const department = await Department.create({ ...req.body, assessmentWeight });
+    const department = await Department.create(parsed.fields);
+    await syncChairs(department, parsed.chairUserIds);
     const created = await Department.findByPk(department.id, {
       include: includeRelations,
     });
@@ -96,9 +135,9 @@ exports.findOne = async (req, res) => {
 exports.update = async (req, res) => {
   const id = req.params.id;
   try {
-    const assessmentWeight = assessmentWeightFrom(req.body.assessmentWeight);
-    if (assessmentWeight?.error) {
-      return res.status(400).json({ message: assessmentWeight.error });
+    const parsed = departmentFields(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ message: parsed.error });
     }
     logger.debug(`Updating department ${id} with data: ${JSON.stringify(req.body)}`);
     const department = await Department.findByPk(id);
@@ -106,7 +145,8 @@ exports.update = async (req, res) => {
       logger.warn(`Department not found with id: ${id}`);
       return res.status(404).json({ message: "Department not found" });
     }
-    await department.update({ ...req.body, assessmentWeight });
+    await department.update(parsed.fields);
+    await syncChairs(department, parsed.chairUserIds);
     const updated = await Department.findByPk(id, {
       include: includeRelations,
     });

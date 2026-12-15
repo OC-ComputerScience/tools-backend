@@ -20,6 +20,7 @@ import University from "./university.model.js";
 import UniversityCourse from "./universityCourse.model.js";
 import UniversityOutcome from "./universityOutcome.model.js";
 import Department from "./department.model.js";
+import DepartmentChair from "./departmentChair.model.js";
 import College from "./college.model.js";
 import DepartmentOutcome from "./departmentOutcome.model.js";
 import DepartmentOutcomeUniversityOutcome from "./departmentOutcomeUniversityOutcome.model.js";
@@ -57,6 +58,7 @@ db.University = University;
 db.UniversityCourse = UniversityCourse;
 db.UniversityOutcome = UniversityOutcome;
 db.Department = Department;
+db.DepartmentChair = DepartmentChair;
 db.College = College;
 db.DepartmentOutcome = DepartmentOutcome;
 db.DepartmentOutcomeUniversityOutcome = DepartmentOutcomeUniversityOutcome;
@@ -209,8 +211,20 @@ db.University.belongsTo(db.user, { foreignKey: 'provostUserId', as: 'provost' })
 db.user.hasMany(db.University, { foreignKey: 'provostUserId', as: 'provostUniversities' });
 db.College.belongsTo(db.user, { foreignKey: 'deanUserId', as: 'dean' });
 db.user.hasMany(db.College, { foreignKey: 'deanUserId', as: 'deanColleges' });
-db.Department.belongsTo(db.user, { foreignKey: 'chairUserId', as: 'chair' });
-db.user.hasMany(db.Department, { foreignKey: 'chairUserId', as: 'chairedDepartments' });
+db.Department.belongsToMany(db.user, {
+  through: { model: db.DepartmentChair, unique: false },
+  as: "chairs",
+  foreignKey: "departmentId",
+  otherKey: "userId",
+  onDelete: "CASCADE",
+});
+db.user.belongsToMany(db.Department, {
+  through: { model: db.DepartmentChair, unique: false },
+  as: "chairedDepartments",
+  foreignKey: "userId",
+  otherKey: "departmentId",
+  onDelete: "CASCADE",
+});
 db.Department.hasMany(db.DepartmentOutcome, { foreignKey: 'departmentId' });
 db.DepartmentOutcome.belongsTo(db.Department, { foreignKey: 'departmentId' });
 db.DepartmentOutcome.belongsToMany(db.UniversityOutcome, {
