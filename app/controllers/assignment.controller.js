@@ -8,6 +8,60 @@ const Course = db.course;
 const Major = db.major;
 const MajorOutcome = db.MajorOutcome;
 const UniversityOutcome = db.UniversityOutcome;
+const Section = db.section;
+const Semester = db.Semester;
+const AssignmentGrade = db.AssignmentGrade;
+
+const normalizeKey = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+
+const canvasFetchAll = async (path) => {
+  const canvasDomain = (process.env.CANVAS_DOMAIN || "https://oklahomachristian.beta.instructure.com")
+    .trim()
+    .replace(/\/+$/, "");
+  const apiToken = (process.env.CANVAS_API_TOKEN || "").trim();
+  if (!apiToken) {
+    const error = new Error("Canvas API token not configured");
+    error.statusCode = 500;
+    throw error;
+  }
+
+  let url = `${canvasDomain}/api/v1/${path}${path.includes("?") ? "&" : "?"}per_page=100`;
+  const rows = [];
+
+  while (url) {
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        "Content-Type": "application/json",
+        "User-Agent": "OC-Tools",
+      },
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (!response.ok) {
+      const error = new Error(`Canvas API ${response.status} ${response.statusText}`);
+      error.statusCode = response.status;
+      throw error;
+    }
+
+    const data = await response.json();
+    if (Array.isArray(data)) rows.push(...data);
+
+    const linkHeader = response.headers.get("Link");
+    url = null;
+    if (linkHeader) {
+      const nextLink = linkHeader.split(",").find((link) => link.includes('rel="next"'));
+      const match = nextLink && nextLink.match(/<(.*?)>/);
+      if (match) url = match[1];
+    }
+  }
+
+  return rows;
+};
 
 const exports = {};
 
@@ -163,12 +217,139 @@ exports.delete = async (req, res) => {
       logger.warn(`Assignment not found with id: ${id}`);
       return res.status(404).json({ message: "Assignment not found" });
     }
+    const deletedGrades = await AssignmentGrade.destroy({ where: { assignmentId: id } });
     await assignment.destroy();
-    logger.info(`Assignment ${id} deleted successfully`);
-    res.json({ message: "Assignment deleted successfully" });
+    logger.info(
+      `Assignment ${id} deleted successfully${deletedGrades ? ` (removed ${deletedGrades} grades)` : ""}`
+    );
+    res.json({
+      message: "Assignment deleted successfully",
+      deletedGrades,
+    });
   } catch (error) {
     logger.error(`Error deleting assignment ${id}: ${error.message}`);
     res.status(500).json({ message: error.message });
+  }
+};
+
+exports.testInSemester = async (req, res) => {
+  const id = req.params.id;
+  const semesterId = req.query.semesterId || req.body?.semesterId;
+  try {
+    if (!semesterId) {
+      return res.status(400).json({ message: "semesterId is required" });
+    }
+
+    const assignment = await Assignment.findByPk(id, {
+      include: [{ model: Course, as: "course", attributes: ["id", "number", "description"] }],
+    });
+    if (!assignment) {
+      return res.status(404).json({ message: "Assignment not found" });
+    }
+
+    const semester = await Semester.findByPk(semesterId);
+    if (!semester) {
+      return res.status(404).json({ message: "Semester not found" });
+    }
+
+    const courseNumber = normalizeKey(assignment.course?.number);
+    if (!courseNumber) {
+      return res.json({
+        found: false,
+        sectionCount: 0,
+        studentCount: 0,
+        message: "Not found",
+      });
+    }
+
+    const sections = await Section.findAll({
+      where: { semesterId: semester.id },
+      attributes: ["id", "courseNumber", "courseSection", "canvasSISCourseID", "sectionCode"],
+      order: [["courseNumber", "ASC"], ["courseSection", "ASC"]],
+    });
+    const matchingSections = sections.filter(
+      (section) => normalizeKey(section.courseNumber) === courseNumber
+    );
+
+    if (!matchingSections.length) {
+      return res.json({
+        found: false,
+        sectionCount: 0,
+        studentCount: 0,
+        message: "Not found",
+      });
+    }
+
+    if (!process.env.CANVAS_API_TOKEN) {
+      return res.status(500).json({ message: "Canvas API token not configured" });
+    }
+
+    const assignmentNameKey = normalizeKey(assignment.name);
+    let sectionCount = 0;
+    let studentCount = 0;
+
+    for (const section of matchingSections) {
+      const sisCourseIdValue = String(section.canvasSISCourseID || section.sectionCode || "").trim();
+      if (!sisCourseIdValue) continue;
+
+      const sisCourseId = encodeURIComponent(sisCourseIdValue);
+      let canvasAssignments;
+      try {
+        canvasAssignments = await canvasFetchAll(`courses/sis_course_id:${sisCourseId}/assignments`);
+      } catch (error) {
+        logger.warn(
+          `Assignment test Canvas assignments failed for ${section.courseNumber}-${section.courseSection}: ${error.message}`
+        );
+        continue;
+      }
+
+      const canvasAssignment = (canvasAssignments || []).find(
+        (item) => normalizeKey(item.name) === assignmentNameKey
+      );
+      if (!canvasAssignment) continue;
+
+      sectionCount += 1;
+
+      try {
+        const enrollments = await canvasFetchAll(
+          `courses/sis_course_id:${sisCourseId}/enrollments?type[]=StudentEnrollment`
+        );
+        studentCount += Array.isArray(enrollments) ? enrollments.length : 0;
+      } catch (error) {
+        logger.warn(
+          `Assignment test enrollments failed for ${section.courseNumber}-${section.courseSection}: ${error.message}`
+        );
+        try {
+          const submissions = await canvasFetchAll(
+            `courses/sis_course_id:${sisCourseId}/assignments/${canvasAssignment.id}/submissions`
+          );
+          studentCount += Array.isArray(submissions) ? submissions.length : 0;
+        } catch (submissionError) {
+          logger.warn(
+            `Assignment test submissions failed for ${section.courseNumber}-${section.courseSection}: ${submissionError.message}`
+          );
+        }
+      }
+    }
+
+    if (!sectionCount) {
+      return res.json({
+        found: false,
+        sectionCount: 0,
+        studentCount: 0,
+        message: "Not found",
+      });
+    }
+
+    res.json({
+      found: true,
+      sectionCount,
+      studentCount,
+      message: `Found in ${sectionCount} section${sectionCount === 1 ? "" : "s"} with ${studentCount} student${studentCount === 1 ? "" : "s"}.`,
+    });
+  } catch (error) {
+    logger.error(`Error testing assignment ${id}: ${error.message}`);
+    res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
 

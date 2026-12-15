@@ -11,6 +11,7 @@ router.get(
   [authenticate],
   assignmentController.findAllforDepartment
 );
+router.get("/:id/test", [authenticate], assignmentController.testInSemester);
 router.get("/:id", [authenticate], assignmentController.findOne);
 router.put("/:id", [authenticate], assignmentController.update);
 router.delete("/:id", [authenticate], assignmentController.delete);
